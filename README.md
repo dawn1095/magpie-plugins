@@ -21,6 +21,12 @@ magpie plugin add github:dawn1095/magpie-plugins
 
 `plugin add` tells the running magpie to reload its plugin host — no app restart needed. Port handling is self-healing: on a conflict the plugin defers to another healthy instance of itself if one answers, keeps retrying, and the request hook re-attempts the bind if needed.
 
+If the older community build (`@magpie-community/page-ua-switcher`) is still installed, remove it first so only one copy serves port 3426:
+
+```bash
+magpie plugin rm @magpie-community/page-ua-switcher
+```
+
 ## Appearance
 
 The control page follows the macOS/Windows light and dark appearance automatically: standalone, it uses `prefers-color-scheme` (the OS setting); inside a Magpie window it follows the window theme Magpie reports (`hello` + `theme` events), which is the system appearance unless Magpie's own theme is pinned. The toolbar button cycles 跟随系统 → 浅色 → 深色 and remembers the choice in `localStorage` (inside Magpie's sandboxed page frame the choice lasts for the open page).
