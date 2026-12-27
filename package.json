@@ -30,10 +30,9 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dawn1095/magpie-plugins.git",
-    "directory": "ua-switcher"
+    "url": "git+https://github.com/dawn1095/magpie-plugins.git"
   },
-  "homepage": "https://github.com/dawn1095/magpie-plugins/tree/main/ua-switcher",
+  "homepage": "https://github.com/dawn1095/magpie-plugins",
   "bugs": {
     "url": "https://github.com/dawn1095/magpie-plugins/issues"
   },

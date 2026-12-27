@@ -1373,7 +1373,12 @@ function isOwnPluginSpec(spec, pluginDir) {
   for (const name of names) {
     if (new RegExp(`^${escRe(name)}(?:@[^/]+)?$`).test(spec)) return true
   }
-  if (/^(?:github:x1051445024\/magpie-ua-switcher(?:#.*)?|(?:git\+)?https:\/\/github\.com\/x1051445024\/magpie-ua-switcher(?:\.git)?(?:#.*)?)$/.test(spec)) {
+  if (
+    /^(?:github:dawn1095\/magpie-plugins(?:#.*)?|(?:git\+)?https:\/\/github\.com\/dawn1095\/magpie-plugins(?:\.git)?(?:#.*)?)$/.test(
+      spec,
+    ) ||
+    /^(?:github:x1051445024\/magpie-ua-switcher(?:#.*)?|(?:git\+)?https:\/\/github\.com\/x1051445024\/magpie-ua-switcher(?:\.git)?(?:#.*)?)$/.test(spec)
+  ) {
     return true
   }
   let target = spec
