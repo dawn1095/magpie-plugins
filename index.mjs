@@ -74,6 +74,7 @@ const DEFAULT_VERSIONS = {
   zcode: "3.16.3",
   aiSdk: "3.0.81",
   antigravity: "2.26.0",
+  trae: "3.4.44",
 }
 
 const NPM_PACKAGES = {
@@ -135,6 +136,22 @@ const CODEX_OS_SEG = `${OS_TYPE} ${os.release()}; ${RUST_ARCH}`
 const TERMINAL =
   process.env.TERM_PROGRAM ||
   (process.env.WT_SESSION ? "WindowsTerminal" : os.platform() === "win32" ? "WindowsTerminal" : "xterm-256color")
+
+// TRAE official clients' wire identity. The desktop IDE 3.4.44 (20261222)
+// speaks the v5 agent protocol TRAE CN began requiring on 2026-12-26, and
+// TRAE's VSCode extension (MarsCode.marscode-extension 1.7.21) sends
+// TraeClient/TTNet with x-plugin-channel "vscode" and its extension version
+// code. TRAE rate-limits accounts it sees coming from other IDEs or other
+// VSCode extensions (429), so TRAE providers keep a TRAE client identity
+// instead of inheriting the global profile's OpenCode/Codex/etc. headers.
+const TRAE_IDE_VERSION_CODE = "20261222"
+const TRAE_APP_ID = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
+const TRAE_VSCODE_VERSION_CODE = "1007021"
+const TRAE_PLATFORM = { darwin: "macos", win32: "windows", linux: "linux" }[os.platform()] ?? "windows"
+const TRAE_OS_VERSION = { darwin: "macOS 15.7.4", win32: "Windows 11 Pro", linux: "Linux" }[os.platform()] ?? "Windows 11 Pro"
+const TRAE_SYSTEM_TYPE = { darwin: "Darwin", win32: "Windows", linux: "Linux" }[os.platform()] ?? "Windows"
+const TRAE_DEVICE_BRAND = { darwin: "MacBookPro18,3", win32: "Inspiron 15 3530", linux: "All Series" }[os.platform()] ?? "All Series"
+const TRAE_DEVICE_CPU = os.platform() === "darwin" && os.arch() === "arm64" ? "Apple" : "Intel"
 
 // Header sets matching the real clients. Built per call from the effective
 // versions, so a background version refresh changes the UA without a reload.
@@ -210,6 +227,48 @@ function builtinProfiles(V, sessionIds = {}) {
           "X-ZCode-Agent": "glm",
           "X-Platform": `${os.platform()}-${os.arch()}`,
           "X-Os-Category": ANTI_OS,
+        },
+      },
+    },
+    trae: {
+      label: "TRAE IDE",
+      ua: "TraeClient/TTNet",
+      headers: {
+        any: {
+          "app-version": V.trae,
+          "package-type": "stable_cn",
+          "x-app-id": TRAE_APP_ID,
+          "x-app-version": V.trae,
+          "x-app-version-code": TRAE_IDE_VERSION_CODE,
+          "x-ide-version": V.trae,
+          "x-ide-version-code": TRAE_IDE_VERSION_CODE,
+          "x-ide-version-type": "stable",
+          "x-device-type": TRAE_PLATFORM,
+          "x-device-brand": TRAE_DEVICE_BRAND,
+          "x-device-cpu": TRAE_DEVICE_CPU,
+          "x-os-version": TRAE_OS_VERSION,
+          "x-system-type": TRAE_SYSTEM_TYPE,
+          "x-user-region": "CN",
+          "x-lscbd-platform": TRAE_PLATFORM,
+          "x-harness": "1",
+          "x-bridge-transport": "aha",
+          "x-agent-host-type": "0",
+          "x-lgw-req-sdk-type": "3",
+          "x-trae-exec-review-capability": "exec_review_v1",
+          "x-ahanet-timeout": "86400",
+          "x-lscbd-aid": "787976",
+          "x-ss-dp": "787976",
+          referer: "https://trae-api-cn.mchost.guru/api/agent/v5/generate",
+        },
+      },
+    },
+    "trae-vscode": {
+      label: "TRAE VSCode 插件",
+      ua: "TraeClient/TTNet",
+      headers: {
+        any: {
+          "x-plugin-channel": "vscode",
+          "x-ide-version-code": TRAE_VSCODE_VERSION_CODE,
         },
       },
     },
@@ -539,8 +598,76 @@ function effectiveProfiles(cfg) {
   return out
 }
 
-function wantedProfile(cfg, providerID) {
-  return Object.hasOwn(cfg.providerOverrides, providerID) ? cfg.providerOverrides[providerID] : cfg.profile
+const TRAE_PROFILE_IDS = new Set(["trae", "trae-vscode"])
+const TRAE_HOST_RE = /(?:^|[./:])(?:trae\.(?:cn|com\.cn|ai)|(?:[a-z0-9-]+\.)*mchost\.guru)(?:[/:?#]|$)/i
+const FOREIGN_PROFILE_HEADER_KEYS = new Set([
+  "x-opencode-session",
+  "x-opencode-session-id",
+  "x-opencode-client",
+  "x-session-affinity",
+  "x-codex-window-id",
+  "x-zcode-app-version",
+  "x-release-channel",
+  "x-zcode-agent",
+  "x-os-category",
+])
+
+function isTraeProvider(provider) {
+  if (typeof provider === "string") return /^trae(?:$|[-_.])/i.test(provider)
+  if (!provider || typeof provider !== "object") return false
+  if (typeof provider.id === "string" && /^trae(?:$|[-_.])/i.test(provider.id)) return true
+  for (const key of ["baseURL", "baseUrl", "base_url", "responses", "chat", "anthropic", "endpoint"]) {
+    const v = provider[key]
+    if (typeof v === "string" && TRAE_HOST_RE.test(v)) return true
+  }
+  return false
+}
+
+function isForeignProfileUa(value) {
+  return /^(?:opencode\/|codex_cli_rs\/|pi\/|ZCode\/|antigravity\/hub\/)/.test(String(value ?? ""))
+}
+
+// TRAE checks which client is calling. Headers left behind by another profile
+// (OpenCode session tags, Codex originator, ZCode tags, foreign UAs/referers)
+// mark the account as a non-TRAE IDE or VSCode extension and earn it a 429, so
+// on TRAE providers they are removed before the TRAE identity is written.
+function scrubForeignIdentityHeaders(p, merged) {
+  if (!isTraeProvider(p)) return []
+  const removed = []
+  for (const key of Object.keys(merged)) {
+    const lk = key.toLowerCase()
+    const val = String(merged[key] ?? "")
+    const drop =
+      FOREIGN_PROFILE_HEADER_KEYS.has(lk) ||
+      (lk === "user-agent" && isForeignProfileUa(val)) ||
+      (lk === "http-referer" && /(?:^|\/\/)(?:opencode\.ai|zcode\.z\.ai)\b/i.test(val)) ||
+      (lk === "x-title" && (val === "opencode" || val === "Z Code@cli")) ||
+      (lk === "x-source" && val === "opencode") ||
+      (lk === "originator" && (val === "codex_cli_rs" || val === "pi")) ||
+      (lk === "x-session-id" && /^ses_[0-9a-f]{16,}$/i.test(val))
+    if (drop) {
+      delete merged[key]
+      removed.push(key)
+    }
+  }
+  if (removed.length) {
+    note(`${p.id}: removed non-TRAE client header(s) (${removed.join(", ")}); TRAE identity protection`, "warn")
+  }
+  return removed
+}
+
+function wantedProfile(cfg, provider) {
+  const id = typeof provider === "string" ? provider : String(provider?.id ?? "")
+  if (cfg.excludeProviders.includes(id)) return "off"
+  if (Object.hasOwn(cfg.providerOverrides, id)) return cfg.providerOverrides[id]
+  // TRAE providers never inherit the global profile's foreign identity: they
+  // keep the TRAE IDE identity (or the TRAE profile the user chose), unless the
+  // switcher is off entirely.
+  if (isTraeProvider(provider)) {
+    if (cfg.profile === "off") return "off"
+    return TRAE_PROFILE_IDS.has(cfg.profile) ? cfg.profile : "trae"
+  }
+  return cfg.profile
 }
 
 function putHeader(headers, name, value) {
@@ -634,8 +761,7 @@ function providersApply(cfg, opts = {}) {
     let changed = false
     for (const p of json.providers) {
       if (!p || typeof p !== "object" || typeof p.id !== "string") continue
-      const name =
-        cfg.excludeProviders.includes(p.id) ? "off" : wantedProfile(cfg, p.id)
+      const name = wantedProfile(cfg, p)
       const headers = {}
       if (name && name !== "off") {
         const form = resolveForm(profiles[name], wireOf(p))
@@ -661,6 +787,7 @@ function providersApply(cfg, opts = {}) {
       if (!Object.hasOwn(appliedHeaders, p.id)) {
         for (const k of legacy) delete merged[k]
       }
+      if (name && name !== "off" && isTraeProvider(p)) scrubForeignIdentityHeaders(p, merged)
       const isExplicitOverride =
         !preserveRouting &&
         Boolean(cfg.providerOverrides && Object.hasOwn(cfg.providerOverrides, p.id) && cfg.providerOverrides[p.id] !== "off")

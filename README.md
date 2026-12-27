@@ -48,6 +48,17 @@ The control page follows the macOS/Windows light and dark appearance automatical
 - **Per-provider overrides**: a dropdown per provider (follow global / off / any profile)
 - **Custom profiles**: create / edit / delete (UA plus `any` / `anthropic` / `openai` header groups, one `key: value` per line)
 
+### TRAE 429 protection
+
+TRAE rate-limits accounts it sees calling from a non-TRAE IDE or a VSCode extension other than its own (HTTP 429, often TRAE code 4011; `@magpie-community/opencode-trae-auth` reports it as a rate-limit error). Two built-in profiles keep a TRAE client identity, both using the official `TraeClient/TTNet` User-Agent:
+
+- `trae` — **TRAE IDE** 3.4.44 (20261222): `x-app-version` / `x-ide-version` / `x-app-version-code` / `x-ide-version-code` / `x-ide-version-type`, `package-type: stable_cn`, `x-app-id`, device/OS headers, `x-user-region: CN` and the v5 agent trace headers. The version can be pinned in `versions.trae`.
+- `trae-vscode` — **TRAE VSCode extension** (`MarsCode.marscode-extension` 1.7.21): `x-plugin-channel: vscode` and `x-ide-version-code: 1007021`.
+
+TRAE providers (`trae`, `trae-cn`, `trae-global`, or any provider whose base URL targets `trae.cn` / `trae.com.cn` / `trae.ai` / `mchost.guru`) are isolated from the global profile whenever it is not `off`: they always get the `trae` identity instead of the global profile's OpenCode/Codex/ZCode headers, and leftover foreign identity headers on them (`x-opencode-*`, `x-session-affinity`, `x-session-id: ses_…`, `originator: codex_cli_rs`, foreign User-Agent / HTTP-Referer / X-Title, ZCode tags) are removed. Use `providerOverrides` to pick `trae-vscode`, another profile, or `"off"` for one TRAE provider, or add it to `excludeProviders`. Setting the global profile to `off` leaves TRAE providers untouched, as before.
+
+Caveat: the identity is applied through magpie's provider headers and the `chat.headers` hook (when overridden). Providers that build their own upstream headers inside a plugin (such as `@magpie-community/opencode-trae-auth`, which speaks TRAE CN's 3.4.44 v5 protocol since 0.2.98) keep their own wire headers; for those, update that plugin and wait out TRAE-side rate limits. Accounts already flagged by TRAE may still see 429 until the limit resets.
+
 **curl**:
 
 ```bash

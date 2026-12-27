@@ -187,6 +187,114 @@ test("preserves user headers on global switch, supports override, and restores o
   expect(JSON.parse(fs.readFileSync(cfgPath, "utf8")).profile).toBe("codex")
 })
 
+test("TRAE providers keep the TRAE identity, drop foreign profile headers, and honor overrides", async () => {
+  const { dir, provPath } = makeEnv({
+    cfg: { profile: "opencode" },
+    providers: [
+      {
+        id: "trae-cn",
+        baseAPI: "anthropic",
+        headers: {
+          "User-Agent": "opencode/latest/2.4.2/cli",
+          "x-opencode-session": "ses_deadbeef",
+          "X-Session-Id": "ses_" + "a".repeat(64),
+          "x-session-affinity": "ses_" + "a".repeat(64),
+          "HTTP-Referer": "https://opencode.ai/",
+          "X-Title": "opencode",
+          "X-Keep": "keep",
+        },
+      },
+      {
+        id: "trae-global",
+        baseAPI: "openai",
+        headers: {
+          "User-Agent": "codex_cli_rs/0.164.0 (Linux; x86_64)",
+          originator: "codex_cli_rs",
+          "x-codex-window-id": "11111111-1111-4111-8111-111111111111",
+        },
+      },
+      {
+        id: "trae-relay",
+        baseAPI: "openai",
+        baseURL: "https://api.trae.cn/v1",
+        headers: { "x-opencode-client": "cli" },
+      },
+      { id: "relay", baseAPI: "openai" },
+    ],
+  })
+  const hooks = await plugin.server(
+    { client: { app: { log: async () => {} } }, directory: dir },
+    {},
+  )
+  const base = `http://127.0.0.1:${globalThis.__uaSwitcherServer.port}`
+
+  expect((await jsonPost(`${base}/set/opencode`)).status).toBe(200)
+  let providers = JSON.parse(fs.readFileSync(provPath, "utf8")).providers
+  const byId = (id) => providers.find((p) => p.id === id)
+
+  for (const id of ["trae-cn", "trae-global", "trae-relay"]) {
+    const h = byId(id).headers
+    expect(h["User-Agent"]).toBe("TraeClient/TTNet")
+    expect(h["x-app-version"]).toBe("3.4.44")
+    expect(h["x-ide-version-code"]).toBe("20261222")
+    expect(h["x-plugin-channel"]).toBeUndefined()
+    expect(h["x-opencode-session"]).toBeUndefined()
+    expect(h["x-opencode-session-id"]).toBeUndefined()
+    expect(h["x-opencode-client"]).toBeUndefined()
+    expect("X-Session-Id" in h).toBe(false)
+    expect(h["x-session-affinity"]).toBeUndefined()
+    expect(h["originator"]).toBeUndefined()
+    expect(h["x-codex-window-id"]).toBeUndefined()
+    expect(h["HTTP-Referer"]).toBeUndefined()
+    expect(h["X-Title"]).toBeUndefined()
+  }
+  expect(byId("trae-cn").headers["X-Keep"]).toBe("keep")
+  expect(byId("relay").headers["User-Agent"]).toContain("opencode/latest/")
+  expect(byId("relay").headers["x-opencode-session"]).toBeDefined()
+
+  // Per-provider override picks the official VSCode extension identity
+  expect((await jsonPost(`${base}/config`, { providerOverrides: { "trae-cn": "trae-vscode" } })).status).toBe(200)
+  providers = JSON.parse(fs.readFileSync(provPath, "utf8")).providers
+  expect(byId("trae-cn").headers["x-plugin-channel"]).toBe("vscode")
+  expect(byId("trae-cn").headers["x-ide-version-code"]).toBe("1007021")
+  expect(byId("trae-global").headers["x-plugin-channel"]).toBeUndefined()
+  expect(byId("trae-global").headers["User-Agent"]).toBe("TraeClient/TTNet")
+
+  // Explicit off leaves the provider's own headers alone
+  expect((await jsonPost(`${base}/config`, { providerOverrides: { "trae-cn": "off" } })).status).toBe(200)
+  providers = JSON.parse(fs.readFileSync(provPath, "utf8")).providers
+  expect(byId("trae-cn").headers["x-plugin-channel"]).toBeUndefined()
+  expect(byId("trae-cn").headers["x-app-version"]).toBeUndefined()
+  expect(byId("trae-cn").headers["User-Agent"]).toBeUndefined()
+  expect(byId("trae-cn").headers["X-Keep"]).toBe("keep")
+
+  // An explicit TRAE override still flows through the chat.headers hook
+  expect((await jsonPost(`${base}/config`, { providerOverrides: { "trae-cn": "trae-vscode" } })).status).toBe(200)
+  const out = { headers: {} }
+  await hooks["chat.headers"](
+    { model: { providerID: "trae-cn", api: { npm: "@ai-sdk/openai" } }, provider: { id: "trae-cn" }, sessionID: "s1" },
+    out,
+  )
+  expect(out.headers["User-Agent"]).toBe("TraeClient/TTNet")
+  expect(out.headers["x-plugin-channel"]).toBe("vscode")
+  expect(out.headers["x-ide-version-code"]).toBe("1007021")
+
+  // A global TRAE profile is what TRAE providers keep; the global off leaves them alone
+  expect((await jsonPost(`${base}/config`, { providerOverrides: {} })).status).toBe(200)
+  expect((await jsonPost(`${base}/set/trae-vscode`)).status).toBe(200)
+  providers = JSON.parse(fs.readFileSync(provPath, "utf8")).providers
+  expect(byId("trae-global").headers["x-plugin-channel"]).toBe("vscode")
+  expect(byId("trae-global").headers["x-ide-version-code"]).toBe("1007021")
+
+  expect((await jsonPost(`${base}/set/off`)).status).toBe(200)
+  providers = JSON.parse(fs.readFileSync(provPath, "utf8")).providers
+  for (const id of ["trae-cn", "trae-global"]) {
+    expect(byId(id).headers?.["User-Agent"]).toBeUndefined()
+    expect(byId(id).headers?.["x-app-version"]).toBeUndefined()
+    expect(byId(id).headers?.["x-plugin-channel"]).toBeUndefined()
+  }
+})
+
 test("options.port overrides persisted port and persistedPagePort recognizes community package", async () => {
   const port1 = await freePort();
   const env1 = makeEnv({ cfg: { port: 3426 } })
