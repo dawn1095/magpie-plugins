@@ -1396,6 +1396,12 @@ async function handleUI(req, url, embedded) {
 let bindRetryTimers = []
 let lifecycleHooked = false
 
+// A replaced plugin host can outlive its replacement by several seconds, so the
+// successor's first binds hit EADDRINUSE after the old listener is gone. Keep
+// retrying long enough to cover that handover instead of waiting for traffic.
+const BIND_RETRY_DELAYS = [300, 800, 1500, 2500]
+const BIND_RETRY_WINDOW_MS = 5 * 60 * 1000
+
 function clearBindRetries() {
   while (bindRetryTimers.length) clearTimeout(bindRetryTimers.pop())
 }
@@ -1438,15 +1444,24 @@ function attachLifecycleHooks() {
 
 function scheduleStartupBindRetries() {
   clearBindRetries()
-  for (const delay of [300, 800, 2000, 5000]) {
+  const startedAt = Date.now()
+  let attempt = 0
+  const arm = (delay) => {
     const t = setTimeout(() => {
-      if (server === "external" || server === null) {
-        try { bindAttempt(false) } catch {}
-      }
+      bindRetryTimers.length = 0
+      if (server !== "external" && server !== null) return
+      let bound = false
+      try {
+        bound = bindAttempt(false)
+      } catch {}
+      if (bound || Date.now() - startedAt >= BIND_RETRY_WINDOW_MS) return
+      attempt += 1
+      arm(BIND_RETRY_DELAYS[Math.min(attempt, BIND_RETRY_DELAYS.length - 1)])
     }, delay)
     t.unref?.()
     bindRetryTimers.push(t)
   }
+  arm(BIND_RETRY_DELAYS[0])
 }
 
 function bindAttempt(scheduleRetries = true) {

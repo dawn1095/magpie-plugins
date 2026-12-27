@@ -524,3 +524,38 @@ test("finds ui.html under Node and Bun when the package sits in a folder with a 
     expect(out).toBe(want)
   }
 })
+
+test("rebinds after the port held by a replaced plugin host is released", async () => {
+  const port = await freePort()
+  const blocker = net.createServer()
+  await new Promise((resolve, reject) => {
+    blocker.once("error", reject)
+    blocker.listen(port, "127.0.0.1", resolve)
+  })
+  try {
+    const { dir } = makeEnv({ cfg: { port } })
+    _internal.stop({ restore: false })
+    await plugin.server(
+      { client: { app: { log: async () => {} } }, directory: dir },
+      { port },
+    )
+    // The predecessor still holds the port at startup: the successor must keep
+    // retrying after the old listener goes away, not wait for chat traffic.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await new Promise((resolve) => blocker.close(resolve))
+    let bound = false
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      if (globalThis.__uaSwitcherServer?.port === port) {
+        bound = true
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(bound).toBe(true)
+    const resp = await fetch(`http://127.0.0.1:${port}/state`)
+    expect(resp.status).toBe(200)
+  } finally {
+    if (blocker.listening) await new Promise((resolve) => blocker.close(resolve))
+  }
+})

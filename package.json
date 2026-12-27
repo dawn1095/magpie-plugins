@@ -1,6 +1,6 @@
 {
   "name": "magpie-page-ua-switcher",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Switch the User-Agent magpie sends upstream (Codex CLI / pi / ZCode / opencode / Antigravity / TRAE IDE / TRAE VSCode extension / custom) from a local Magpie page that follows the macOS/Windows light and dark appearance and protects TRAE accounts from 429 throttling",
   "keywords": [
     "magpie",
