@@ -13,7 +13,13 @@ Protocol-aware: the plugin detects the wire protocol (`anthropic` / `openai-resp
 
 ## Install
 
-Listed in Magpie's plugin market under **插件 → 发现 → 非官方插件 · GitHub** as **UA Switcher / 身份伪装**. Install from there, or from the command line:
+Search **UA Switcher** / **ua-switcher** in Magpie's plugin market (published on npm as `magpie-page-ua-switcher`), or install from the command line:
+
+```bash
+magpie plugin add magpie-page-ua-switcher
+```
+
+From the GitHub repo, alternatively:
 
 ```bash
 magpie plugin add github:dawn1095/magpie-plugins
