@@ -31,11 +31,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dawn1095/magpie-plugins.git"
+    "url": "git+https://github.com/felix2n/magpie-plugins.git"
   },
-  "homepage": "https://github.com/dawn1095/magpie-plugins",
+  "homepage": "https://github.com/felix2n/magpie-plugins",
   "bugs": {
-    "url": "https://github.com/dawn1095/magpie-plugins/issues"
+    "url": "https://github.com/felix2n/magpie-plugins/issues"
   },
   "magpie": {
     "page": {
